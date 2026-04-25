@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<title>MPU6050 3D Uzay Oyunu</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #000; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+  #ui-layer {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; padding: 20px; box-sizing: border-box;
+  }
+  .top-bar { display: flex; justify-content: space-between; align-items: flex-start; pointer-events: auto; }
+  .score-board { color: white; font-size: 28px; font-weight: bold; text-shadow: 0 2px 8px rgba(0,0,0,0.8); }
+  .controls { display: flex; gap: 10px; }
+  
+  button {
+    background: linear-gradient(135deg, #6c8cff, #5a6fd6); color: white; border: none; padding: 12px 24px; border-radius: 8px; font-weight: bold; font-size: 16px; cursor: pointer; transition: 0.2s; box-shadow: 0 4px 15px rgba(108,140,255,0.4);
+  }
+  button:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(108,140,255,0.6); }
+  
+  #game-over {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    background: rgba(10, 14, 26, 0.9); border: 2px solid #ff4c4c; box-shadow: 0 0 40px rgba(255,76,76,0.4);
+    padding: 50px 80px; border-radius: 20px; text-align: center; color: white; display: none; pointer-events: auto; backdrop-filter: blur(10px);
+  }
+  #game-over h1 { margin: 0 0 20px 0; color: #ff4c4c; font-size: 56px; }
+  #game-over p { font-size: 24px; margin-bottom: 30px; color: #a0a8c0; }
+  #final-score { color: white; font-weight: bold; font-size: 32px; }
+
+  #instructions {
+    position: absolute; bottom: 30px; width: 100%; text-align: center; color: rgba(255,255,255,0.6); font-size: 18px; text-shadow: 0 2px 4px rgba(0,0,0,0.8);
+  }
+</style>
+<!-- Three.js CDN -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+<div id="ui-layer">
+  <div class="top-bar">
+    <div class="score-board">SKOR: <span id="score" style="color: #4ade80;">0</span></div>
+    <div class="controls">
+      <button id="connectBtn" onclick="toggleConnection()">🔌 Sensöre Bağlan</button>
+    </div>
+  </div>
+  <div id="instructions"> Sensörü sağa/sola yatırarak X ekseninde, ileri/geri eğerek Y ekseninde hareket edin. </div>
+</div>
+
+<div id="game-over">
+  <h1>ÇARPIŞMA!</h1>
+  <p>Skorunuz: <span id="final-score">0</span></p>
+  <button onclick="resetGame()" style="background: #4ade80; color: #0a0e1a; font-size: 20px;">Yeniden Başla</button>
+</div>
+
+<script>
+// --- WEB SERIAL API ---
+let port, reader, connected = false;
+let lineBuffer = '';
+
+// Sensör Verileri
+let kalP = 0, kalR = 0; 
+let calibratedP = 0, calibratedR = 0; 
+let isCalibrated = false;
+
+async function toggleConnection() {
+  if (connected) return;
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 115200 });
+    
+    // Otomatik Reset (DTR)
+    await port.setSignals({ dataTerminalReady: false });
+    await new Promise(r => setTimeout(r, 100));
+    await port.setSignals({ dataTerminalReady: true });
+    
+    connected = true;
+    document.getElementById('connectBtn').textContent = '✅ Bağlı (Oynanıyor)';
+    document.getElementById('connectBtn').style.background = '#4ade80';
+    document.getElementById('connectBtn').style.color = '#0a0e1a';
+    
+    readLoop();
+  } catch (e) {
+    alert('Bağlantı hatası! Lütfen portu seçtiğinizden ve meşgul olmadığından emin olun.');
+  }
+}
+
+async function readLoop() {
+  const decoder = new TextDecoderStream();
+  port.readable.pipeTo(decoder.writable);
+  reader = decoder.readable.getReader();
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      lineBuffer += value;
+      const lines = lineBuffer.split('\n');
+      lineBuffer = lines.pop(); 
+      for (const l of lines) parseLine(l);
+    }
+  } catch (e) { console.error("Seri okuma hatası:", e); }
+}
+
+function parseLine(line) {
+  const rawLine = line.trim();
+  if (!rawLine.includes(',')) return;
+  const parts = rawLine.split(',');
+  if (parts.length !== 5) return;
+  const vals = parts.map(Number);
+  if (vals.some(isNaN)) return;
+  
+  kalP = vals[0];
+  kalR = vals[1];
+
+  // Sensör ilk bağlandığında veya oyun yeniden başladığında o anki konumu merkez (sıfır) kabul et
+  if (!isCalibrated) {
+    calibratedP = kalP;
+    calibratedR = kalR;
+    isCalibrated = true;
+  }
+}
+
+// --- THREE.JS OYUN MOTORU ---
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x0a0e1a, 0.015); // Derinlik hissi (Uzay sisi)
+
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+camera.position.z = 10;
+camera.position.y = 2;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setClearColor(0x0a0e1a);
+document.body.appendChild(renderer.domElement);
+
+// Işıklar
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+scene.add(ambientLight);
+const directionalLight = new THREE.DirectionalLight(0xffffff, 1);
+directionalLight.position.set(10, 20, 10);
+scene.add(directionalLight);
+
+// Uzay Gemisi (Player)
+const playerGeometry = new THREE.ConeGeometry(0.5, 2, 16);
+playerGeometry.rotateX(Math.PI / 2); // Geminin burnu ileri baksın
+const playerMaterial = new THREE.MeshLambertMaterial({ color: 0x6c8cff, emissive: 0x1a2b6c });
+const player = new THREE.Mesh(playerGeometry, playerMaterial);
+player.position.set(0, 0, 0);
+scene.add(player);
+
+// Gemi Motor Alevi
+const engineGeom = new THREE.ConeGeometry(0.3, 1.5, 8);
+engineGeom.rotateX(-Math.PI / 2);
+const engineMat = new THREE.MeshBasicMaterial({ color: 0xff4c4c });
+const engine = new THREE.Mesh(engineGeom, engineMat);
+engine.position.set(0, 0, 1.2);
+player.add(engine);
+
+// Engeller (Meteorlar / Küpler)
+const obstacles = [];
+const obstacleGeometry = new THREE.BoxGeometry(1, 1, 1);
+const obstacleMaterial = new THREE.MeshLambertMaterial({ color: 0xf59e0b, emissive: 0x4a2a00 });
+
+// Arka Plan Tüneli (Yıldızlar)
+const starsGeometry = new THREE.BufferGeometry();
+const starsCount = 1500;
+const posArray = new Float32Array(starsCount * 3);
+for(let i=0; i<starsCount*3; i+=3) {
+  posArray[i] = (Math.random() - 0.5) * 100; // X
+  posArray[i+1] = (Math.random() - 0.5) * 100; // Y
+  posArray[i+2] = (Math.random() - 0.5) * 200; // Z
+}
+starsGeometry.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+const starsMaterial = new THREE.PointsMaterial({ size: 0.15, color: 0xffffff });
+const starsMesh = new THREE.Points(starsGeometry, starsMaterial);
+scene.add(starsMesh);
+
+// Oyun Durumu
+let score = 0;
+let gameOver = true; // Oyuncu butona basana kadar oyun dursun
+let speed = 0.5;
+let frameCount = 0;
+
+// Çarpışma Kutuları (Hitboxes)
+const playerBox = new THREE.Box3();
+const obsBox = new THREE.Box3();
+
+function spawnObstacle() {
+  const mesh = new THREE.Mesh(obstacleGeometry, obstacleMaterial);
+  // Rastgele X ve Y koordinatları (-12 ile 12 arası)
+  const x = (Math.random() - 0.5) * 24;
+  const y = (Math.random() - 0.5) * 24;
+  mesh.position.set(x, y, -120); // Çok uzaktan gelsin
+  
+  // Rastgele Büyüklük (Skala)
+  const scale = 1 + Math.random() * 4;
+  mesh.scale.set(scale, scale, scale);
+  
+  // Rastgele Dönüş
+  mesh.rotation.x = Math.random() * Math.PI;
+  mesh.rotation.y = Math.random() * Math.PI;
+  
+  scene.add(mesh);
+  obstacles.push(mesh);
+}
+
+function resetGame() {
+  gameOver = false;
+  score = 0;
+  speed = 0.6; // Başlangıç hızı
+  document.getElementById('score').textContent = score;
+  document.getElementById('game-over').style.display = 'none';
+  
+  // Sensör merkezini kullanıcının o anki duruşuna eşitle
+  isCalibrated = false;
+
+  // Tüm engelleri temizle
+  obstacles.forEach(obs => scene.remove(obs));
+  obstacles.length = 0;
+  
+  player.position.set(0, 0, 0);
+  player.rotation.set(0, 0, 0);
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+
+  if (gameOver) {
+    // Game over iken sadece yıldızlar yavaşça aksın
+    rotateStarsSlowly();
+    renderer.render(scene, camera);
+    return;
+  }
+
+  frameCount++;
+
+  // --- OYUNCU KONTROLLERİ ---
+  if (connected && isCalibrated) {
+    // Sensör verisini (0 merkezli) fark olarak hesapla
+    let deltaP = kalP - calibratedP; // Pitch (Yukarı/Aşağı)
+    let deltaR = kalR - calibratedR; // Roll (Sağ/Sol)
+
+    // Hassasiyet (0.3 çarpanı ile sensör hareketini 3D dünyaya çevir)
+    let targetX = deltaR * 0.4;  
+    let targetY = -deltaP * 0.4; 
+
+    // Ekrandan çıkmaması için sınırlar (Limit: 14 birim)
+    const limit = 14;
+    targetX = Math.max(-limit, Math.min(limit, targetX));
+    targetY = Math.max(-limit, Math.min(limit, targetY));
+
+    // Yumuşak Hareket (Linear Interpolation)
+    player.position.x += (targetX - player.position.x) * 0.15;
+    player.position.y += (targetY - player.position.y) * 0.15;
+
+    // Görsel efekt: Sağa dönerken gemi de sağa yatsın (Z rotation)
+    player.rotation.z = -deltaR * 0.05;
+    player.rotation.x = -deltaP * 0.02;
+  }
+
+  // Motor alevi titreşimi
+  engine.scale.y = 1 + Math.random() * 0.8;
+
+  // --- YILDIZLARIN HAREKETİ ---
+  const positions = starsMesh.geometry.attributes.position.array;
+  for(let i=2; i<starsCount*3; i+=3) {
+    positions[i] += speed * 1.5; // Z ekseninde ileriye doğru
+    if (positions[i] > 10) {
+      positions[i] = -200; // Arkaya geçen yıldızı sonsuza gönder
+    }
+  }
+  starsMesh.geometry.attributes.position.needsUpdate = true;
+
+  // --- ENGELLERİN (METEOR) ÜRETİMİ ---
+  // Hız arttıkça engeller daha sık gelsin
+  let spawnRate = Math.max(10, Math.floor(30 - speed * 5));
+  if (frameCount % spawnRate === 0) {
+    spawnObstacle();
+  }
+
+  // --- ÇARPIŞMA VE ENGEL HAREKETİ ---
+  playerBox.setFromObject(player);
+  playerBox.expandByScalar(-0.3); // Geminin hitbox'ını biraz küçült (Hata payı)
+
+  for (let i = obstacles.length - 1; i >= 0; i--) {
+    const obs = obstacles[i];
+    
+    // Engeli oyuncuya doğru getir
+    obs.position.z += speed;
+    
+    // Engeli kendi etrafında döndür
+    obs.rotation.x += 0.02;
+    obs.rotation.y += 0.01;
+
+    // Çarpışma Testi
+    obsBox.setFromObject(obs);
+    if (playerBox.intersectsBox(obsBox)) {
+      // ÇARPIŞMA GERÇEKLEŞTİ!
+      gameOver = true;
+      document.getElementById('game-over').style.display = 'block';
+      document.getElementById('final-score').textContent = Math.floor(score);
+      break; // Döngüyü kır
+    }
+
+    // Ekranın arkasına geçen engeli temizle (Optimizasyon)
+    if (obs.position.z > 15) {
+      scene.remove(obs);
+      obstacles.splice(i, 1);
+    }
+  }
+
+  // Skor güncelle ve zorluğu artır
+  if (!gameOver) {
+    score += 0.1;
+    speed += 0.0003; // Gittikçe hızlanan tempo
+    document.getElementById('score').textContent = Math.floor(score);
+  }
+
+  renderer.render(scene, camera);
+}
+
+function rotateStarsSlowly() {
+  const positions = starsMesh.geometry.attributes.position.array;
+  for(let i=2; i<starsCount*3; i+=3) {
+    positions[i] += 0.1;
+    if (positions[i] > 10) positions[i] = -200;
+  }
+  starsMesh.geometry.attributes.position.needsUpdate = true;
+}
+
+// Ekran yeniden boyutlandırma
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// Animasyon döngüsünü başlat
+animate();
+
+</script>
+</body>
+</html>

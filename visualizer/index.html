@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MPU6050 Roket & Oyun İstasyonu</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+  
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  
+  body { font-family: 'Inter', sans-serif; background: #0a0e1a; color: #e0e6f0; min-height: 100vh; overflow-x: hidden; }
+
+  .header { background: linear-gradient(135deg, #0d1325 0%, #1a1f3a 100%); border-bottom: 1px solid rgba(99, 132, 255, 0.2); padding: 16px 32px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .header h1 { font-size: 20px; font-weight: 700; background: linear-gradient(135deg, #6c8cff, #a78bfa); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+
+  .header-controls { display: flex; gap: 12px; align-items: center; }
+
+  .mode-switch { display: flex; background: rgba(255,255,255,0.05); border-radius: 8px; padding: 4px; margin-right: 20px; }
+  .mode-btn { background: transparent; color: #8090b8; border: none; padding: 8px 16px; border-radius: 6px; font-weight: 600; cursor: pointer; transition: 0.2s; }
+  .mode-btn.active { background: #6c8cff; color: white; }
+  .mode-btn.game2.active { background: #4ade80; color: #0a0e1a; }
+  .mode-btn.transform.active { background: #f59e0b; color: #0a0e1a; }
+
+  .btn { padding: 10px 24px; border: none; border-radius: 10px; font-weight: 600; font-size: 14px; cursor: pointer; transition: all 0.2s ease; }
+  .btn-connect { background: linear-gradient(135deg, #6c8cff, #5a6fd6); color: #fff; }
+  .btn-connect:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(108, 140, 255, 0.4); }
+  .btn-connect.connected { background: #4ade80; color: #0a0e1a; }
+
+  .status-dot { width: 10px; height: 10px; border-radius: 50%; background: #555; transition: background 0.3s; }
+  .status-dot.active { background: #4ade80; box-shadow: 0 0 10px rgba(74, 222, 128, 0.6); animation: pulse 1.5s infinite; }
+  @keyframes pulse { 0%, 100% { box-shadow: 0 0 6px rgba(74, 222, 128, 0.4); } 50% { box-shadow: 0 0 16px rgba(74, 222, 128, 0.8); } }
+
+  /* ANALİZ GÖRÜNÜMÜ */
+  #analiz-view { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 20px; max-width: 1600px; margin: 0 auto; }
+  .card { background: linear-gradient(145deg, rgba(20, 25, 50, 0.9), rgba(15, 18, 35, 0.95)); border: 1px solid rgba(99, 132, 255, 0.12); border-radius: 16px; padding: 20px; }
+  .card-title { font-size: 14px; font-weight: 600; color: #8090b8; text-transform: uppercase; margin-bottom: 12px; }
+  .chart-container { position: relative; height: 220px; }
+  .gauges { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
+  .gauge-card { background: rgba(20, 25, 50, 0.9); border: 1px solid rgba(99, 132, 255, 0.12); border-radius: 14px; padding: 18px; text-align: center; }
+  .gauge-label { font-size: 11px; color: #6878a0; text-transform: uppercase; margin-bottom: 6px; }
+  .gauge-value { font-size: 26px; font-weight: 700; }
+  .gauge-unit { font-size: 11px; color: #5868a0; margin-top: 2px; }
+
+  .color-pitch { color: #6c8cff; }
+  .color-roll { color: #a78bfa; }
+  .color-yaw { color: #f59e0b; }
+  .color-dist { color: #4ade80; }
+
+  /* TRANSFORM GÖRÜNÜMÜ */
+  #transform-view { display: none; padding: 20px; max-width: 1600px; margin: 0 auto; grid-template-columns: 2fr 1fr; gap: 20px; height: calc(100vh - 100px); }
+  #transform-canvas { width: 100%; height: 100%; border-radius: 16px; border: 1px solid rgba(245, 158, 11, 0.3); overflow: hidden; background: #050810; position: relative; }
+  .transform-info { display: flex; flex-direction: column; gap: 16px; }
+  .comp-gauge { background: rgba(245, 158, 11, 0.05); border: 1px solid rgba(245, 158, 11, 0.2); border-radius: 14px; padding: 20px; text-align: center; }
+  .comp-gauge .gauge-value { color: #f59e0b; font-size: 36px; }
+  .axis-label { position: absolute; font-family: monospace; font-weight: bold; color: white; padding: 4px 8px; border-radius: 4px; background: rgba(0,0,0,0.5); }
+  .transform-dist { position: absolute; bottom: 20px; right: 20px; background: rgba(10, 14, 26, 0.8); padding: 12px 20px; border-radius: 8px; border: 1px solid rgba(74, 222, 128, 0.5); font-family: monospace; font-size: 18px; color: #4ade80;}
+
+  /* OYUN GÖRÜNÜMÜ */
+  #game-view { display: none; width: 100%; height: calc(100vh - 70px); position: relative; background: #000; }
+  #game-canvas { width: 100%; height: 100%; }
+  #game-ui { position: absolute; top: 0; left: 0; width: 100%; pointer-events: none; padding: 20px; display: flex; justify-content: space-between;}
+  
+  .score-board { color: white; font-size: 32px; font-weight: bold; text-shadow: 0 2px 8px rgba(0,0,0,0.8); }
+  .distance-board { color: #f59e0b; font-size: 24px; font-weight: bold; text-shadow: 0 2px 8px rgba(0,0,0,0.8); text-align: right; }
+  
+  #game-instructions { position:absolute; bottom: 20px; left: 50%; transform: translateX(-50%); color:#a0a8c0; font-size: 18px; text-shadow: 0 2px 4px rgba(0,0,0,0.8); width: 100%; text-align: center;}
+
+  #game-over { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(10, 14, 26, 0.9); border: 2px solid #ff4c4c; padding: 40px; border-radius: 20px; text-align: center; color: white; display: none; pointer-events: auto; }
+  #game-over h1 { margin: 0 0 20px 0; color: #ff4c4c; font-size: 48px; }
+  
+  .log-grid { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr; gap: 16px; }
+  .log-box { background: rgba(0,0,0,0.4); border-radius: 10px; padding: 12px; height: 100px; overflow-y: auto; font-family: monospace; font-size: 12px; color: #6c8cff; }
+
+  #flash-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(74, 222, 128, 0.4); opacity: 0; pointer-events: none; transition: opacity 0.1s; }
+  #boost-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; box-shadow: inset 0 0 100px rgba(245, 158, 11, 0.6); opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>🚀 Roket & Oyun İstasyonu</h1>
+  <div class="header-controls">
+    <div class="mode-switch">
+      <button class="mode-btn active" onclick="setMode('analiz')" id="btnAnaliz">📊 Analiz</button>
+      <button class="mode-btn transform" onclick="setMode('transform')" id="btnTransform">📐 3D Transform</button>
+      <button class="mode-btn" onclick="setMode('game1')" id="btnGame1">🎮 Oyun 1</button>
+      <button class="mode-btn game2" onclick="setMode('game2')" id="btnGame2">🎯 Oyun 2</button>
+    </div>
+    <div class="status-dot" id="statusDot"></div>
+    <button class="btn btn-connect" id="connectBtn" onclick="toggleConnection()">🔌 Bağlan</button>
+  </div>
+</div>
+
+<!-- ANALİZ MODU -->
+<div id="analiz-view">
+  <div class="gauges">
+    <div class="gauge-card"><div class="gauge-label">Pitch Açısı</div><div class="gauge-value color-pitch" id="gPitch">0.0</div><div class="gauge-unit">derece</div></div>
+    <div class="gauge-card"><div class="gauge-label">Roll Açısı</div><div class="gauge-value color-roll" id="gRoll">0.0</div><div class="gauge-unit">derece</div></div>
+    <div class="gauge-card"><div class="gauge-label">Yaw Açısı</div><div class="gauge-value color-yaw" id="gYaw">0.0</div><div class="gauge-unit">derece</div></div>
+    <div class="gauge-card"><div class="gauge-label">X Mesafesi</div><div class="gauge-value color-dist" id="gDistX">0.00</div><div class="gauge-unit">metre</div></div>
+    <div class="gauge-card"><div class="gauge-label">Y Mesafesi</div><div class="gauge-value color-dist" id="gDistY">0.00</div><div class="gauge-unit">metre</div></div>
+    <div class="gauge-card"><div class="gauge-label">Roket Z (İrtifa)</div><div class="gauge-value color-dist" id="gDistZ">0.00</div><div class="gauge-unit">metre</div></div>
+  </div>
+  <div class="card"><div class="card-title">🚀 Roket Z (İrtifa) Geçmişi</div><div class="chart-container"><canvas id="distZChart"></canvas></div></div>
+  <div class="card"><div class="card-title">📐 Pitch/Roll/Yaw Açıları</div><div class="chart-container"><canvas id="angleChart"></canvas></div></div>
+  <div class="log-grid">
+    <div class="card">
+      <div class="card-title">📝 Gelen Ham Veri (9 Parametre: Kalman, Mesafe, Complementary)</div>
+      <div class="log-box" id="rawLogBox" style="color: #f87171;"></div>
+    </div>
+  </div>
+</div>
+
+<!-- 3D TRANSFORM GÖRÜNÜMÜ -->
+<div id="transform-view">
+  <div id="transform-canvas">
+    <div class="axis-label" style="top:10px; left:10px; color:#ff4c4c">X (Pitch)</div>
+    <div class="axis-label" style="top:35px; left:10px; color:#4ade80">Y (Yaw)</div>
+    <div class="axis-label" style="top:60px; left:10px; color:#6c8cff">Z (Roll)</div>
+    <div class="transform-dist">İleri İtme (Z): <span id="tDistZ">0.000</span> m</div>
+  </div>
+  <div class="transform-info">
+    <div class="card" style="margin-bottom:0;">
+      <h3 style="color:#f59e0b; margin-bottom: 10px; font-size:18px;">Complementary Filter Euler</h3>
+      <p style="font-size:13px; color:#8090b8; line-height:1.5;">İvmeölçer ve Jiroskop verilerinin Euler Kinematik Matrisi (Rotation Matrix) ile birleştirilmiş halidir.</p>
+    </div>
+    <div class="comp-gauge"><div class="gauge-label">Complementary Pitch</div><div class="gauge-value" id="cPitch">0.0</div><div class="gauge-unit">derece</div></div>
+    <div class="comp-gauge"><div class="gauge-label">Complementary Roll</div><div class="gauge-value" id="cRoll">0.0</div><div class="gauge-unit">derece</div></div>
+    <div class="comp-gauge"><div class="gauge-label">Complementary Yaw</div><div class="gauge-value" id="cYaw">0.0</div><div class="gauge-unit">derece</div></div>
+    <button class="btn btn-connect" onclick="calibrateTransform()" style="width:100%; justify-content:center; margin-top:auto;">Merkezi Sıfırla (Kalibre Et)</button>
+  </div>
+</div>
+
+<!-- OYUN GÖRÜNÜMÜ -->
+<div id="game-view">
+  <div id="game-canvas"></div>
+  <div id="flash-overlay"></div>
+  <div id="boost-overlay"></div>
+  <div id="game-ui">
+    <div class="score-board">SKOR: <span id="score" style="color: #4ade80;">0</span></div>
+    <div class="distance-board">Mesafe: <span id="gameDist">0</span> m</div>
+  </div>
+  <div id="game-instructions"></div>
+  <div id="game-over">
+    <h1>ÇARPIŞMA!</h1>
+    <p>Skorunuz: <span id="final-score">0</span></p>
+    <button class="btn btn-connect" onclick="resetGame()">Yeniden Başla</button>
+  </div>
+</div>
+
+<script>
+// --- DEĞİŞKENLER ---
+let currentMode = 'analiz';
+let port, reader, connected = false;
+let lineBuffer = '';
+
+// Veriler (Kalman + Mesafe + Complementary)
+let kalP = 0, kalR = 0, kalYaw = 0;
+let distX = 0, distY = 0, distZ = 0;
+let compP = 0, compR = 0, compYaw = 0;
+
+let calibratedP = 0, calibratedR = 0, calibratedYaw = 0; 
+let isCalibrated = false;
+
+// Transform Kalibrasyon
+let transCalibP = 0, transCalibR = 0, transCalibY = 0;
+
+function setMode(mode) {
+  currentMode = mode;
+  document.getElementById('btnAnaliz').classList.toggle('active', mode === 'analiz');
+  document.getElementById('btnTransform').classList.toggle('active', mode === 'transform');
+  document.getElementById('btnGame1').classList.toggle('active', mode === 'game1');
+  document.getElementById('btnGame2').classList.toggle('active', mode === 'game2');
+  
+  document.getElementById('analiz-view').style.display = mode === 'analiz' ? 'grid' : 'none';
+  document.getElementById('transform-view').style.display = mode === 'transform' ? 'grid' : 'none';
+  document.getElementById('game-view').style.display = mode.startsWith('game') ? 'block' : 'none';
+  
+  if(mode.startsWith('game') && connected) { isCalibrated = false; resetGame(); }
+  
+  // Canvas boyutlarını tetikle
+  window.dispatchEvent(new Event('resize'));
+}
+
+function calibrateTransform() {
+  transCalibP = compP; transCalibR = compR; transCalibY = compYaw;
+}
+
+// --- GRAFİKLER ---
+const MAX_POINTS = 150;
+let angleChart = new Chart(document.getElementById('angleChart'), {
+  type: 'line', data: { labels: [], datasets: [
+    { label: 'Pitch', data: [], borderColor: '#6c8cff', borderWidth: 2, pointRadius: 0, tension: 0.2 },
+    { label: 'Roll', data: [], borderColor: '#a78bfa', borderWidth: 2, pointRadius: 0, tension: 0.2 },
+    { label: 'Yaw', data: [], borderColor: '#f59e0b', borderWidth: 2, pointRadius: 0, tension: 0.2 }
+  ]}, options: { responsive: true, maintainAspectRatio: false, animation: false, scales: { x: {display: false} } }
+});
+
+let distZChart = new Chart(document.getElementById('distZChart'), {
+  type: 'line', data: { labels: [], datasets: [
+    { label: 'Z Mesafesi (m)', data: [], borderColor: '#4ade80', backgroundColor: 'rgba(74,222,128,0.1)', fill: true, borderWidth: 2, pointRadius: 0, tension: 0.2 }
+  ]}, options: { responsive: true, maintainAspectRatio: false, animation: false, scales: { x: {display: false} } }
+});
+
+let sampleCount = 0;
+function updateDashboard() {
+  document.getElementById('gPitch').textContent = kalP.toFixed(1);
+  document.getElementById('gRoll').textContent = kalR.toFixed(1);
+  document.getElementById('gYaw').textContent = kalYaw.toFixed(1);
+  document.getElementById('gDistX').textContent = distX.toFixed(2);
+  document.getElementById('gDistY').textContent = distY.toFixed(2);
+  document.getElementById('gDistZ').textContent = distZ.toFixed(2);
+
+  document.getElementById('cPitch').textContent = compP.toFixed(1);
+  document.getElementById('cRoll').textContent = compR.toFixed(1);
+  document.getElementById('cYaw').textContent = compYaw.toFixed(1);
+
+  if(currentMode === 'analiz') {
+    sampleCount++;
+    const lbl = sampleCount.toString();
+    angleChart.data.labels.push(lbl); angleChart.data.datasets[0].data.push(kalP); angleChart.data.datasets[1].data.push(kalR); angleChart.data.datasets[2].data.push(kalYaw);
+    if(angleChart.data.labels.length > MAX_POINTS) { angleChart.data.labels.shift(); angleChart.data.datasets.forEach(d=>d.data.shift()); }
+    angleChart.update();
+
+    distZChart.data.labels.push(lbl); distZChart.data.datasets[0].data.push(distZ);
+    if(distZChart.data.labels.length > MAX_POINTS) { distZChart.data.labels.shift(); distZChart.data.datasets[0].data.shift(); }
+    distZChart.update();
+  }
+}
+
+// --- WEB SERIAL ---
+async function toggleConnection() {
+  if (connected) return;
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 115200 });
+    await port.setSignals({ dataTerminalReady: false });
+    await new Promise(r => setTimeout(r, 100));
+    await port.setSignals({ dataTerminalReady: true });
+    
+    connected = true;
+    document.getElementById('connectBtn').textContent = '✅ Bağlı';
+    document.getElementById('connectBtn').classList.add('connected');
+    document.getElementById('statusDot').classList.add('active');
+    
+    readLoop();
+  } catch (e) { alert('Bağlantı hatası!'); }
+}
+
+async function readLoop() {
+  const decoder = new TextDecoderStream();
+  port.readable.pipeTo(decoder.writable);
+  reader = decoder.readable.getReader();
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      lineBuffer += value;
+      const lines = lineBuffer.split('\n');
+      lineBuffer = lines.pop(); 
+      for (const l of lines) parseLine(l);
+    }
+  } catch (e) {}
+}
+
+function parseLine(line) {
+  const rawLine = line.trim();
+  if (!rawLine.includes(',')) return;
+  
+  const logBox = document.getElementById('rawLogBox');
+  logBox.innerHTML += `<div>${rawLine}</div>`;
+  if(logBox.children.length > 30) logBox.removeChild(logBox.firstChild);
+  logBox.scrollTop = logBox.scrollHeight;
+
+  const parts = rawLine.split(',');
+  if (parts.length !== 9) return;
+  const vals = parts.map(Number);
+  if (vals.some(isNaN)) return;
+  
+  kalP = vals[0]; kalR = vals[1]; kalYaw = vals[2];
+  distX = vals[3]; distY = vals[4]; distZ = vals[5];
+  compP = vals[6]; compR = vals[7]; compYaw = vals[8];
+
+  if (!isCalibrated && currentMode.startsWith('game')) {
+    calibratedP = kalP; calibratedR = kalR; calibratedYaw = kalYaw;
+    isCalibrated = true;
+  }
+
+  updateDashboard();
+}
+
+// ==========================================
+// --- THREE.JS: 3D TRANSFORM SİMÜLASYONU ---
+// ==========================================
+const tScene = new THREE.Scene();
+const tCamera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000);
+tCamera.position.set(5, 5, 5); tCamera.lookAt(0,0,0);
+
+const tRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+document.getElementById('transform-canvas').appendChild(tRenderer.domElement);
+
+const gridHelper = new THREE.GridHelper(50, 50, 0x4ade80, 0x1a233a); tScene.add(gridHelper);
+const axesHelper = new THREE.AxesHelper(3); tScene.add(axesHelper);
+
+const tAmbient = new THREE.AmbientLight(0xffffff, 0.6); tScene.add(tAmbient);
+const tLight = new THREE.DirectionalLight(0xffffff, 0.8); tLight.position.set(5, 10, 5); tScene.add(tLight);
+
+// Sensör modeli (Dikdörtgen kutu)
+const sensorGeo = new THREE.BoxGeometry(2, 0.5, 3);
+const sensorMat = new THREE.MeshLambertMaterial({ color: 0x6c8cff, wireframe: false });
+const sensorBox = new THREE.Mesh(sensorGeo, sensorMat);
+tScene.add(sensorBox);
+
+// Yön oku (İleri yönü göstermesi için)
+const dirArrow = new THREE.Mesh(new THREE.ConeGeometry(0.3, 1, 8).rotateX(Math.PI/2), new THREE.MeshBasicMaterial({color: 0xf59e0b}));
+dirArrow.position.z = 1.8;
+sensorBox.add(dirArrow);
+
+
+// ==========================================
+// --- THREE.JS: ORTAK OYUN MOTORU ---
+// ==========================================
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x0a0e1a, 0.015);
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+camera.position.set(0, 2, 10);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setClearColor(0x0a0e1a);
+document.getElementById('game-canvas').appendChild(renderer.domElement);
+
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.5); scene.add(ambientLight);
+const directionalLight = new THREE.DirectionalLight(0xffffff, 1); directionalLight.position.set(10, 20, 10); scene.add(directionalLight);
+
+const player = new THREE.Mesh(new THREE.ConeGeometry(0.5, 2, 16).rotateX(Math.PI/2), new THREE.MeshLambertMaterial({ color: 0x6c8cff, emissive: 0x111133 }));
+scene.add(player);
+const engine = new THREE.Mesh(new THREE.ConeGeometry(0.3, 1.5, 8).rotateX(-Math.PI/2), new THREE.MeshBasicMaterial({ color: 0xff4c4c }));
+engine.position.z = 1.2; player.add(engine);
+
+const obstacles = [], targets = [];
+const obsGeo = new THREE.BoxGeometry(1, 1, 1), obsMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
+const targetGeo = new THREE.TorusGeometry(1.5, 0.3, 16, 32), targetMat = new THREE.MeshLambertMaterial({ color: 0x4ade80, emissive: 0x114a22 });
+
+const starsGeo = new THREE.BufferGeometry();
+const posArr = new Float32Array(3000);
+for(let i=0; i<3000; i+=3) { posArr[i]=(Math.random()-0.5)*100; posArr[i+1]=(Math.random()-0.5)*100; posArr[i+2]=(Math.random()-0.5)*200; }
+starsGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+const stars = new THREE.Points(starsGeo, new THREE.PointsMaterial({ size: 0.15, color: 0xffffff }));
+scene.add(stars);
+
+let score = 0, gameDistance = 0, gameOver = false, baseSpeed = 0.5, frameCount = 0;
+const pBox = new THREE.Box3(), oBox = new THREE.Box3();
+
+function spawnObs() {
+  const mesh = new THREE.Mesh(obsGeo, obsMat);
+  mesh.position.set((Math.random()-0.5)*24, (Math.random()-0.5)*24, -120);
+  const s = 1 + Math.random()*4; mesh.scale.set(s,s,s);
+  scene.add(mesh); obstacles.push(mesh);
+}
+
+function spawnTarget() {
+  const mesh = new THREE.Mesh(targetGeo, targetMat);
+  mesh.position.set((Math.random()-0.5)*20, (Math.random()-0.5)*20, -60 - Math.random()*40);
+  scene.add(mesh); targets.push(mesh);
+}
+
+function resetGame() {
+  gameOver = false; score = 0; gameDistance = 0; baseSpeed = 0.6; isCalibrated = false;
+  document.getElementById('score').textContent = score; document.getElementById('gameDist').textContent = "0";
+  document.getElementById('game-over').style.display = 'none';
+  
+  obstacles.forEach(o => scene.remove(o)); obstacles.length = 0;
+  targets.forEach(t => scene.remove(t)); targets.length = 0;
+  
+  player.position.set(0,0,0); player.rotation.set(0,0,0);
+
+  if (currentMode === 'game1') {
+    document.getElementById('game-instructions').innerHTML = "<b>Oyun 1 (Engeller):</b> Sensörü yatırarak (Açı ile) sağa-sola kaçın.";
+    document.querySelector('.distance-board').style.display = 'none';
+  } else {
+    document.getElementById('game-instructions').innerHTML = "<b>Oyun 2 (Uçuş Simülatörü):</b> Eğerek aşağı/yukarı, döndürerek sağa/sola gidin! İleri iterek BOOST yapın!";
+    document.querySelector('.distance-board').style.display = 'block';
+    spawnTarget(); spawnTarget();
+  }
+}
+
+function triggerFlash() {
+  const f = document.getElementById('flash-overlay');
+  f.style.opacity = '1'; setTimeout(() => { f.style.opacity = '0'; }, 150);
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+
+  // --- 3D TRANSFORM SİMÜLASYONU (Sadece açıkken) ---
+  if(currentMode === 'transform') {
+    const tW = document.getElementById('transform-canvas').clientWidth;
+    const tH = document.getElementById('transform-canvas').clientHeight;
+    if(tRenderer.domElement.width !== tW || tRenderer.domElement.height !== tH) {
+      tRenderer.setSize(tW, tH); tCamera.aspect = tW/tH; tCamera.updateProjectionMatrix();
+    }
+    
+    // Euler Açılarını (Complementary Filter) Sensöre Uygula
+    if(connected) {
+      // ROTASYON: Euler açılarının 3D modele aktarılması
+      sensorBox.rotation.x = -(compP - transCalibP) * (Math.PI/180);
+      sensorBox.rotation.z = -(compR - transCalibR) * (Math.PI/180);
+      sensorBox.rotation.y = -(compYaw - transCalibY) * (Math.PI/180);
+
+      // ÖTELEME (TRANSLATION): Fiziksel olarak ilerleme
+      // Çift integralli mesafeyi çarparak görselleştiriyoruz
+      let targetX = distX * 20;
+      let targetY = distY * 20;
+      let targetZ = -distZ * 20;
+
+      // Kutuyu yavaşça hedefe götür
+      sensorBox.position.x += (targetX - sensorBox.position.x) * 0.2;
+      sensorBox.position.y += (targetY - sensorBox.position.y) * 0.2;
+      sensorBox.position.z += (targetZ - sensorBox.position.z) * 0.2;
+
+      // Kamera yumuşak bir şekilde sensörü takip etsin
+      tCamera.position.x += ((sensorBox.position.x * 0.5 + 5) - tCamera.position.x) * 0.05;
+      tCamera.position.y += ((sensorBox.position.y * 0.5 + 5) - tCamera.position.y) * 0.05;
+      tCamera.position.z += ((sensorBox.position.z + 5) - tCamera.position.z) * 0.05;
+      tCamera.lookAt(sensorBox.position);
+
+      // Zemini sonsuz bir şekilde kaydırarak "Hız/İlerleme" illüzyonu yarat
+      gridHelper.position.z = (gridHelper.position.z + (distZ * 0.5)) % 1;
+
+      // Mesafe metnini güncelle
+      document.getElementById('tDistZ').textContent = Math.abs(distZ).toFixed(3);
+    }
+    
+    tRenderer.render(tScene, tCamera);
+    return; // Oyun motorunu çalıştırma
+  }
+
+  // --- OYUN MOTORU (Sadece Oyun açıkken) ---
+  if(!currentMode.startsWith('game')) return;
+
+  const w = document.getElementById('game-view').clientWidth;
+  const h = document.getElementById('game-view').clientHeight;
+  if(renderer.domElement.width !== w || renderer.domElement.height !== h) {
+    renderer.setSize(w, h); camera.aspect = w/h; camera.updateProjectionMatrix();
+  }
+
+  if(gameOver) { renderer.render(scene, camera); return; }
+  frameCount++;
+
+  let currentSpeed = baseSpeed;
+
+  if(connected && isCalibrated) {
+    if (currentMode === 'game1') {
+      let targetX = Math.max(-14, Math.min(14, (kalR - calibratedR) * 1.5));
+      let targetY = Math.max(-14, Math.min(14, -(kalP - calibratedP) * 1.5));
+      player.position.x += (targetX - player.position.x) * 0.2;
+      player.position.y += (targetY - player.position.y) * 0.2;
+      player.rotation.z = -(kalR - calibratedR) * 0.05;
+      player.rotation.x = -(kalP - calibratedP) * 0.02;
+
+    } else if (currentMode === 'game2') {
+      let pitchDelta = kalP - calibratedP; 
+      let rollDelta = kalR - calibratedR; 
+
+      if (distZ < -0.05) { 
+        currentSpeed = baseSpeed * 3.5; 
+        document.getElementById('boost-overlay').style.opacity = '1';
+        engine.scale.y = 3;
+      } else {
+        document.getElementById('boost-overlay').style.opacity = '0';
+        engine.scale.y = 1 + Math.random()*0.8;
+      }
+
+      let targetX = rollDelta * 0.4;
+      let targetY = -pitchDelta * 0.4;
+
+      targetX = Math.max(-10, Math.min(10, targetX));
+      targetY = Math.max(-6, Math.min(8, targetY));
+
+      player.position.x += (targetX - player.position.x) * 0.15;
+      player.position.y += (targetY - player.position.y) * 0.15;
+
+      camera.position.x += (player.position.x * 0.5 - camera.position.x) * 0.1;
+      camera.position.y += ((player.position.y * 0.5 + 2) - camera.position.y) * 0.1;
+      camera.lookAt(0, 0, -20); 
+
+      player.rotation.x = -pitchDelta * 0.02;
+      player.rotation.z = -rollDelta * 0.05;
+      player.rotation.y = -rollDelta * 0.02;
+    }
+  } else {
+    engine.scale.y = 1 + Math.random()*0.8;
+  }
+
+  const pos = stars.geometry.attributes.position.array;
+  for(let i=2; i<3000; i+=3) { pos[i] += currentSpeed * 1.5; if(pos[i]>10) pos[i] = -200; }
+  stars.geometry.attributes.position.needsUpdate = true;
+
+  pBox.setFromObject(player).expandByScalar(-0.3);
+
+  if (currentMode === 'game1') {
+    if(frameCount % Math.max(10, Math.floor(30 - currentSpeed*5)) === 0) spawnObs();
+    for(let i=obstacles.length-1; i>=0; i--) {
+      let o = obstacles[i]; o.position.z += currentSpeed; o.rotation.x += 0.02; o.rotation.y += 0.01;
+      oBox.setFromObject(o);
+      if(pBox.intersectsBox(oBox)) {
+        gameOver = true; document.getElementById('game-over').style.display = 'block'; document.getElementById('final-score').textContent = Math.floor(score); break;
+      }
+      if(o.position.z > 15) { scene.remove(o); obstacles.splice(i,1); }
+    }
+    if(!gameOver) { score += 0.1; baseSpeed += 0.0003; document.getElementById('score').textContent = Math.floor(score); }
+  
+  } else if (currentMode === 'game2') {
+    if (targets.length < 2) spawnTarget();
+
+    for(let i=targets.length-1; i>=0; i--) {
+      let t = targets[i];
+      t.position.z += currentSpeed; 
+      t.rotation.y += 0.05; 
+      
+      oBox.setFromObject(t).expandByScalar(0.8);
+
+      if(pBox.intersectsBox(oBox)) {
+        scene.remove(t); targets.splice(i,1);
+        score += 10;
+        document.getElementById('score').textContent = Math.floor(score);
+        triggerFlash();
+        spawnTarget();
+      }
+      if(t.position.z > 15) { scene.remove(t); targets.splice(i,1); }
+    }
+    
+    gameDistance += currentSpeed * 0.1;
+    document.getElementById('gameDist').textContent = Math.floor(gameDistance);
+    baseSpeed += 0.0001; 
+  }
+
+  renderer.render(scene, camera);
+}
+
+// Olay dinleyicileri
+window.addEventListener('resize', () => {
+  if (currentMode === 'transform') {
+    const tW = document.getElementById('transform-canvas').clientWidth;
+    const tH = document.getElementById('transform-canvas').clientHeight;
+    tRenderer.setSize(tW, tH); tCamera.aspect = tW/tH; tCamera.updateProjectionMatrix();
+  }
+});
+
+animate();
+</script>
+</body>
+</html>
